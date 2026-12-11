@@ -1,0 +1,837 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Trading lab</title>
+<meta name="robots" content="noindex">
+<script src="https://cdn.jsdelivr.net/npm/d3@7/dist/d3.min.js"></script>
+<style>
+  :root {
+    --color-bg: #fbfbfa; --color-fg: #1d1d1b; --color-fg-muted: #6b6a66; --color-panel: #ffffff; --color-border-line: #e4e2dd;
+    --color-ok: #1f7a4d; --color-warn: #a86a0b; --color-bad: #b3372e;
+    --c0: #2f6fb3; --c1: #1f8a63; --c2: #c2621b; --c3: #7a4fb8; --c4: #b8912a; --c5: #3d8c9c; --c6: #b84f78; --c7: #6d6d2a; --c8: #4f5fb8; --c9: #8a5a3c;
+    --font-anthropic-sans: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+    --font-anthropic-serif: Georgia, "Iowan Old Style", "Times New Roman", serif;
+    --cds-font-size-caption: 12.5px; --cds-font-size-body: 14.5px; --cds-font-size-heading: 17px; --cds-font-size-title: 26px; --cds-font-weight-medium: 600;
+    --cds-gap-xs: 4px; --cds-gap-sm: 8px; --cds-gap-md: 14px; --cds-gap-lg: 22px; --cds-gap-xl: 32px;
+    --cds-pad-xs: 4px; --cds-pad-sm: 8px; --cds-pad-md: 12px; --cds-pad-lg: 16px; --cds-pad-xl: 24px; --cds-radius: 10px;
+    --cds-chart-grid: #ecebe7; --cds-chart-axis: #cfcdc7; --cds-chart-reference: #9a9893; --cds-text-secondary: #6b6a66;
+    --cds-surface-popover: #ffffff; --cds-border: #dddbd5; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.12);
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --color-bg: #161615; --color-fg: #ecebe8; --color-fg-muted: #a3a19c; --color-panel: #1f1f1d; --color-border-line: #33322f;
+      --color-ok: #4fbf87; --color-warn: #e0a640; --color-bad: #ec6a5e;
+      --c0: #6aa6e8; --c1: #4fbf87; --c2: #f0954f; --c3: #b08ae6; --c4: #e3c25a; --c5: #6cc3d3; --c6: #e57fa8; --c7: #b9b95a; --c8: #8a97ee; --c9: #c99572;
+      --cds-chart-grid: #2b2a28; --cds-chart-axis: #4a4945; --cds-chart-reference: #807e79; --cds-text-secondary: #a3a19c;
+      --cds-surface-popover: #262624; --cds-border: #3b3a37; --cds-shadow-popover: 0 6px 20px rgba(0,0,0,.5);
+    }
+  }
+  html, body { margin: 0; background: var(--color-bg); color: var(--color-fg); font-family: var(--font-anthropic-sans); font-size: var(--cds-font-size-body); line-height: 1.45; }
+  #dash-root { max-width: 1280px; margin: 0 auto; padding: 20px 16px 48px; }
+  a { color: var(--c0); }
+  .dash-select { font: inherit; color: var(--color-fg); background-color: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 8px; padding: 6px 10px; }
+  .dash-skeleton { color: transparent !important; background: var(--color-border-line); border-radius: 6px; min-height: 1em; }
+  [hidden] { display: none !important; }
+  .tl-panel { scroll-margin-top: 60px; }
+  .tl-site-foot { margin-top: 32px; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); }
+</style>
+<script>
+/* A tiny stand-in for the Claude dashboard runtime, so the same page runs as a plain website.
+   Data comes from data/*.json, which the Claude checks update. */
+window.dash = (() => {
+  const SOURCES = ['checks', 'news', 'trades', 'backtests', 'products', 'signals'];
+  const store = {}, calcs = {}, draws = [], hooks = [];
+  let params = { market: '' };
+  const colors = Array.from({ length: 10 }, (_, i) => `var(--c${i})`);
+  function data(id) {
+    if (calcs[id]) {
+      const ins = calcs[id].inputs.map(data);
+      if (ins.some((d) => d.status === 'loading')) return { status: 'loading', data: null };
+      if (ins.some((d) => d.status === 'error')) return { status: 'error', data: null };
+      try { return { status: 'ok', data: calcs[id].fn(...ins.map((d) => d.data)) }; } catch (e) { console.error(e); return { status: 'error', data: null }; }
+    }
+    if (!(id in store)) return { status: 'loading', data: [] };
+    if (store[id] === null) return { status: 'error', data: [] };
+    return { status: 'ok', data: store[id], columns: store[id][0] ? Object.keys(store[id][0]) : [] };
+  }
+  function render() {
+    hooks.forEach((fn) => { try { fn(); } catch (e) { console.error(e); } });
+    draws.forEach(([name, fn]) => document.querySelectorAll(`[data-draw="${name}"]`).forEach((el) => {
+      try { if (typeof fn === 'function') fn(el); else { if (!el.__m) el.__m = fn.mount ? fn.mount(el) : true; fn.update && fn.update(el, el.__m); } } catch (e) { console.error(name, e); }
+      el.classList.remove('dash-skeleton');
+    }));
+  }
+  let queued = false;
+  const later = () => { if (!queued) { queued = true; requestAnimationFrame(() => { queued = false; render(); }); } };
+  async function start() {
+    render();
+    await Promise.all(SOURCES.map(async (id) => {
+      try { const r = await fetch(`data/${id}.json`, { cache: 'no-store' }); store[id] = r.ok ? await r.json() : null; } catch { store[id] = null; }
+    }));
+    try { const m = await (await fetch('data/meta.json', { cache: 'no-store' })).json(); document.querySelectorAll('[data-site-updated]').forEach((e) => { e.textContent = 'Data last exported ' + new Date(m.exported_at).toLocaleString(); }); } catch {}
+    render();
+    new MutationObserver(later).observe(document.getElementById('dash-root'), { attributes: true, subtree: true, attributeFilter: ['hidden'] });
+    addEventListener('resize', later);
+  }
+  return {
+    data, colors, start,
+    calc: (id, spec) => { calcs[id] = spec; },
+    loader: () => {},
+    draw: (name, fn) => { if (fn) draws.push([name, fn]); else later(); },
+    onData: (fn) => { hooks.push(fn); },
+    params: () => ({ ...params }),
+    setParams: (p) => { params = { ...params, ...p }; later(); },
+    resetParams: () => { params = { market: '' }; later(); },
+    setLink: (name) => { history.replaceState(null, '', '#' + name); },
+    refresh: () => {},
+  };
+})();
+</script>
+</head>
+<body>
+<div id="dash-root">
+<style>
+  .tl { display: flex; flex-direction: column; gap: var(--cds-gap-lg); font-family: var(--font-anthropic-sans); color: var(--color-fg); }
+  .tl-title { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: 0; }
+  .tl-sub { color: var(--color-fg-muted); margin: var(--cds-gap-xs) 0 0; }
+  .tl-tabs { display: flex; gap: 2px; padding: 3px; background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: 999px; overflow-x: auto; align-self: flex-start; max-width: 100%; position: sticky; top: 0; z-index: 4; }
+  .tl-tab { background: none; border: 0; border-radius: 999px; padding: 6px var(--cds-pad-md); font: inherit; color: var(--color-fg-muted); cursor: pointer; white-space: nowrap; }
+  .tl-tab:hover { color: var(--color-fg); }
+  .tl-tab:focus-visible { outline: 2px solid var(--color-fg); outline-offset: 1px; }
+  .tl-tab[aria-selected="true"] { color: var(--color-bg); background: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .tl-panel { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+  .tl-intro { margin: 0; color: var(--color-fg-muted); max-width: 70ch; }
+  .tl-card { background: var(--color-panel); border: 1px solid var(--color-border-line); border-radius: var(--cds-radius); padding: var(--cds-pad-lg); min-width: 0; }
+  .tl-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: var(--cds-gap-md); }
+  .tl-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: var(--cds-gap-md); }
+  .tl-h { font-size: var(--cds-font-size-heading); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .tl-label { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0; }
+  .tl-big { font-family: var(--font-anthropic-serif); font-weight: 400; font-size: var(--cds-font-size-title); margin: var(--cds-gap-xs) 0 0; font-variant-numeric: tabular-nums; }
+  .tl-small { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-xs) 0 0; }
+  .tl-p { margin: var(--cds-gap-xs) 0 0; }
+  .tl-pill { display: inline-block; padding: 0 var(--cds-pad-sm); border-radius: 999px; font-size: var(--cds-font-size-caption); font-weight: var(--cds-font-weight-medium); border: 1px solid currentColor; }
+  .tl-ok { color: var(--color-ok); } .tl-bad { color: var(--color-bad); } .tl-warn { color: var(--color-warn); } .tl-muted { color: var(--color-fg-muted); }
+  .tl-row { display: flex; gap: var(--cds-gap-sm); align-items: center; flex-wrap: wrap; }
+  .tl-list { display: flex; flex-direction: column; gap: var(--cds-gap-md); }
+  .tl-day h3 { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .tl-day ul { margin: var(--cds-gap-xs) 0 0; padding-left: 1.2em; }
+  .tl-day li { margin: 2px 0; }
+  .tl-stats { display: flex; flex-wrap: wrap; gap: var(--cds-gap-xs) var(--cds-gap-md); margin-top: var(--cds-gap-sm); font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); font-variant-numeric: tabular-nums; }
+  .tl-stats b { color: var(--color-fg); font-weight: var(--cds-font-weight-medium); }
+  .tl-chart { position: relative; min-height: 220px; }
+  .tl-chart svg { display: block; width: 100%; }
+  .tl-chart .tick text { fill: var(--cds-text-secondary); font-size: var(--cds-font-size-caption); }
+  .tl-tip { position: absolute; pointer-events: none; background: var(--cds-surface-popover); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); white-space: nowrap; }
+  .tl-scroll { overflow-x: auto; }
+  .tl-table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
+  .tl-table th { text-align: left; font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); font-weight: var(--cds-font-weight-medium); padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); white-space: nowrap; }
+  .tl-table td { padding: var(--cds-pad-xs) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); }
+  .tl-empty { color: var(--color-fg-muted); font-size: var(--cds-font-size-body); margin: 0; }
+  .tl-group-h { font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: var(--cds-gap-sm) 0 0; }
+  .tl-details summary { cursor: pointer; font-weight: var(--cds-font-weight-medium); }
+  .tl-details li, .tl-details p { color: var(--color-fg-muted); }
+  .tl-term { position: relative; border-bottom: 1px dotted currentColor; cursor: help; outline: none; }
+  .tl-term::after { content: attr(data-tip); position: absolute; left: 0; top: calc(100% + 6px); z-index: 5; width: max-content; max-width: min(280px, 80vw); white-space: normal; background: var(--cds-surface-popover); color: var(--color-fg); border: 1px solid var(--cds-border); box-shadow: var(--cds-shadow-popover); border-radius: var(--cds-radius); padding: var(--cds-pad-xs) var(--cds-pad-sm); font-size: var(--cds-font-size-caption); font-weight: 400; line-height: 1.4; opacity: 0; visibility: hidden; pointer-events: none; }
+  .tl-term:hover::after, .tl-term:focus::after { opacity: 1; visibility: visible; }
+  .tl-lab-card { border-left: 3px solid var(--color-border-line); }
+  .tl-lab-card.v-Promising { border-left-color: var(--color-ok); }
+  .tl-lab-card.v-Testing { border-left-color: var(--color-warn); }
+  .tl-take { font-weight: var(--cds-font-weight-medium); margin: var(--cds-gap-xs) 0 0; }
+  .tl-how { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: var(--cds-gap-xs) 0 0; }
+  .tl-guide ol { margin: var(--cds-gap-xs) 0 0; padding-left: 1.3em; }
+  .tl-guide li { margin: 2px 0; }
+  .tl-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--cds-gap-md); align-items: stretch; }
+  .tl-col { --acc: var(--color-fg-muted); padding: 0; display: flex; flex-direction: column; overflow: hidden; border-top: 4px solid var(--acc); }
+  .tl-col-head { padding: var(--cds-pad-md) var(--cds-pad-lg) var(--cds-pad-sm); border-bottom: 1px solid var(--color-border-line); }
+  .tl-col-head .tl-h { margin: 0; }
+  .tl-col-count { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 2px 0 0; }
+  .tl-col-body { max-height: min(68vh, 640px); overflow-y: auto; padding: 0 var(--cds-pad-lg) var(--cds-pad-md); overscroll-behavior: contain; scrollbar-gutter: stable; }
+  .tl-grp { --gacc: var(--acc); }
+  .tl-sub-h { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: var(--cds-gap-xs); margin: 0 calc(-1 * var(--cds-pad-lg)); padding: var(--cds-pad-sm) var(--cds-pad-lg) 4px; background: var(--color-panel); font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); color: var(--color-fg); }
+  .tl-sub-h::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--gacc); flex: none; }
+  .tl-sub-h .tl-n { font-weight: 400; color: var(--color-fg-muted); font-size: var(--cds-font-size-caption); }
+  .tl-grp .tl-prod { border-left: 3px solid color-mix(in srgb, var(--gacc) 55%, transparent); padding-left: var(--cds-pad-sm); border-top: 0; margin-top: var(--cds-gap-xs); background: color-mix(in srgb, var(--gacc) 6%, transparent); border-radius: 0 var(--cds-radius) var(--cds-radius) 0; padding-right: var(--cds-pad-sm); }
+  .tl-grp .tl-prod.tl-flag { border-left-style: dashed; }
+  .tl-lab-kind { display: inline-flex; align-items: center; gap: 6px; }
+  .tl-lab-kind::before { content: ""; width: 8px; height: 8px; border-radius: 2px; background: var(--kacc, var(--color-fg-muted)); }
+  .tl-weak > summary { cursor: pointer; list-style: none; }
+  .tl-weak > summary::-webkit-details-marker { display: none; }
+  .tl-weak > summary::before { content: "▸ "; }
+  .tl-weak[open] > summary::before { content: "▾ "; }
+  .tl-sub-note { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 0 0 var(--cds-gap-xs); max-width: 60ch; }
+  .tl-prod { padding: var(--cds-pad-sm) 0; border-top: 1px solid var(--color-border-line); }
+  .tl-prod-top { display: flex; justify-content: space-between; gap: var(--cds-gap-sm); align-items: baseline; }
+  .tl-prod-name { font-weight: var(--cds-font-weight-medium); }
+  .tl-chip { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); white-space: nowrap; }
+  .tl-prod-what { font-size: var(--cds-font-size-caption); color: var(--color-fg-muted); margin: 2px 0 0; }
+  .tl-opp { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--cds-gap-md); margin-top: var(--cds-gap-sm); }
+  .tl-opp-col { --gacc: var(--color-fg-muted); }
+  .tl-opp-col h3 { display: flex; align-items: center; gap: var(--cds-gap-xs); font-size: var(--cds-font-size-body); font-weight: var(--cds-font-weight-medium); margin: 0 0 var(--cds-gap-xs); }
+  .tl-opp-col h3::before { content: ""; width: 10px; height: 10px; border-radius: 3px; background: var(--gacc); }
+  .tl-opp-item { border-left: 3px solid var(--gacc); padding: 4px 0 4px var(--cds-pad-sm); margin-top: var(--cds-gap-xs); }
+  .tl-opp-item b { font-weight: var(--cds-font-weight-medium); }
+  @media print { .tl-tabs { display: none; } .tl-panel[hidden] { display: flex !important; } .tl-panel { break-before: page; } }
+</style>
+
+<div class="tl">
+  <header id="top">
+    <h1 class="tl-title">Trading lab</h1>
+    <p class="tl-sub">Practice money only: a pretend $1,000 account, aiming for $10,000. The goal is more green than red, and small reds.</p>
+  </header>
+
+  <nav class="tl-tabs" role="tablist" aria-label="Sections">
+    <button class="tl-tab" role="tab" data-tab="today" aria-selected="true">Today</button>
+    <button class="tl-tab" role="tab" data-tab="journal" aria-selected="false">Journal</button>
+    <button class="tl-tab" role="tab" data-tab="lab" aria-selected="false">Strategy lab</button>
+    <button class="tl-tab" role="tab" data-tab="products" aria-selected="false">Products</button>
+    <button class="tl-tab" role="tab" data-tab="progress" aria-selected="false">Progress</button>
+  </nav>
+
+  <!-- TODAY -->
+  <section class="tl-panel" id="today" role="tabpanel">
+    <p class="tl-intro">What the latest morning check said for each market, and any practice trade it suggested.</p>
+    <div class="tl-grid">
+      <div class="tl-card" id="today-us" data-embeddable>
+        <p class="tl-label">US market</p>
+        <div data-draw="today-us" data-source="checks"></div>
+      </div>
+      <div class="tl-card" id="today-india" data-embeddable>
+        <p class="tl-label">India market</p>
+        <div data-draw="today-india" data-source="checks"></div>
+      </div>
+    </div>
+    <div class="tl-card" id="opp-board" data-embeddable>
+      <h2 class="tl-h">Opportunity board</h2>
+      <p class="tl-small" style="margin-top:0">Where our tested strategies are pointing right now, across every product we track. Practice only: the morning checks turn these into practice trades. <span data-draw="opp-asof" data-source="signals" data-field="as_of">—</span></p>
+      <div class="tl-opp" data-draw="opp" data-source="signals"></div>
+    </div>
+    <div class="tl-card" id="today-trades">
+      <h2 class="tl-h">Practice trades in play</h2>
+      <div data-draw="today-trades" data-source="trades"></div>
+    </div>
+    <div class="tl-card" id="today-lab">
+      <h2 class="tl-h">Strategy lab so far</h2>
+      <p class="tl-p"><span data-draw="lab-count-promising" data-source="labcounts" data-field="promising" data-row="0">—</span> promising, <span data-draw="lab-count-testing" data-source="labcounts" data-field="testing" data-row="0">—</span> still testing, <span data-draw="lab-count-weak" data-source="labcounts" data-field="weak" data-row="0">—</span> weak. See the Strategy lab tab for each one.</p>
+    </div>
+  </section>
+
+  <!-- JOURNAL -->
+  <section class="tl-panel" id="journal" role="tabpanel" hidden>
+    <div class="tl-row">
+      <p class="tl-intro" style="flex:1 1 300px">Day by day: what each check decided, the news it flagged, and any practice trade. Newest first.</p>
+      <select class="dash-select tl-market" aria-label="Market">
+        <option value="">US and India</option>
+        <option value="US">US only</option>
+        <option value="India">India only</option>
+      </select>
+    </div>
+    <div class="tl-list" data-draw="journal" data-source="checks news trades"></div>
+  </section>
+
+  <!-- STRATEGY LAB -->
+  <section class="tl-panel" id="lab" role="tabpanel" hidden>
+    <div class="tl-row">
+      <p class="tl-intro" style="flex:1 1 300px">Every idea we have tested, across stocks, bonds, gold, commodities and currencies, with a plain verdict. Backtests use past prices and include trading costs. Past results don't promise future ones.</p>
+      <select class="dash-select tl-market" aria-label="Market">
+        <option value="">US and India</option>
+        <option value="US">US only</option>
+        <option value="India">India only</option>
+      </select>
+    </div>
+    <div class="tl-card" id="scoreboard-card" data-embeddable>
+      <h2 class="tl-h">Live practice scoreboard</h2>
+      <p class="tl-small" style="margin-top:0">How each strategy's practice trades are actually doing since the checks started. This is the real test; the backtests below are history.</p>
+      <div class="tl-scroll">
+        <table class="tl-table" data-source="scoreboard" data-row-key="key">
+          <thead><tr><th data-field="strategy">Strategy</th><th data-field="market">Market</th><th data-field="closed">Closed</th><th data-field="open">Open</th><th data-field="win_rate">Won</th><th data-field="avg_r">Avg R</th><th data-field="pnl">P&amp;L</th></tr></thead>
+          <tbody data-draw="score-rows"></tbody>
+        </table>
+      </div>
+      <p class="tl-empty" data-empty-for="score" hidden>No practice trades have closed yet. Rows appear here as the morning checks close out their trades.</p>
+    </div>
+    <div class="tl-card tl-guide" id="lab-guide">
+      <h2 class="tl-h">How to read a strategy card</h2>
+      <ol>
+        <li><b>Read the bold line first.</b> It's the one-sentence takeaway.</li>
+        <li><b>Growth:</b> compare "Per year" with "vs buy &amp; hold". That's how fast it grew against simply buying and holding.</li>
+        <li><b>Pain:</b> compare "Worst drop" with its buy &amp; hold number. That's how bad the worst stretch got.</li>
+        <li><b>What we want:</b> growth close to buy &amp; hold with a much smaller worst drop, and many green weeks or months.</li>
+      </ol>
+      <p class="tl-small">Underlined words have an explanation: hover over them, or tap them on a phone.</p>
+    </div>
+    <h2 class="tl-group-h tl-ok" id="lab-promising-h">Promising</h2>
+    <div class="tl-grid" data-draw="lab-promising" data-source="backtests"></div>
+    <h2 class="tl-group-h tl-warn" id="lab-testing-h">Still testing</h2>
+    <div class="tl-grid" data-draw="lab-testing" data-source="backtests"></div>
+    <details class="tl-weak" id="lab-weak-section">
+      <summary class="tl-group-h tl-muted" id="lab-weak-h">Weak so far (tap to show)</summary>
+      <div class="tl-grid" data-draw="lab-weak" data-source="backtests" style="margin-top: var(--cds-gap-sm)"></div>
+    </details>
+    <details class="tl-details" id="lab-glossary">
+      <summary>What the numbers mean</summary>
+      <ul>
+        <li><b>Win rate:</b> share of trades that made money.</li>
+        <li><b>Per trade:</b> average gain per trade. "R" means multiples of what was risked: +0.5R means you made half of what you risked, on average.</li>
+        <li><b>Green months:</b> share of months that ended up (for monthly strategies).</li>
+        <li><b>Worst drop:</b> the biggest fall from a high point to a low point, compared with buying and holding.</li>
+        <li><b>Per year:</b> average yearly growth, compared with buying and holding the same thing.</li>
+      </ul>
+    </details>
+  </section>
+
+  <!-- PRODUCTS -->
+  <section class="tl-panel" id="products" role="tabpanel" hidden>
+    <div class="tl-row">
+      <p class="tl-intro" style="flex:1 1 300px">Everything we could buy, sorted by type. Each line says what it is in plain words, how it has done, and how it behaved in the market's bad weeks. These are things to research and test, not picks. <span data-draw="prod-asof" data-source="products" data-field="as_of">—</span></p>
+      <select class="dash-select tl-market" aria-label="Market">
+        <option value="">US and India</option>
+        <option value="US">US only</option>
+        <option value="India">India only</option>
+      </select>
+    </div>
+    <div class="tl-cols">
+      <div class="tl-card tl-col" id="prod-stocks" data-acc="0"><div class="tl-col-head"><h2 class="tl-h">Stocks</h2><p class="tl-col-count">Index funds, dividend payers, opportunities and hedges</p></div><div class="tl-col-body" data-draw="prod-Stocks" data-source="products trades" tabindex="0" aria-label="Stocks list"></div></div>
+      <div class="tl-card tl-col" id="prod-commodities" data-acc="4"><div class="tl-col-head"><h2 class="tl-h">Commodities</h2><p class="tl-col-count">Metals, energy and farm goods</p></div><div class="tl-col-body" data-draw="prod-Commodities" data-source="products" tabindex="0" aria-label="Commodities list"></div></div>
+      <div class="tl-card tl-col" id="prod-bonds" data-acc="5"><div class="tl-col-head"><h2 class="tl-h">Bonds</h2><p class="tl-col-count">Loans to governments and companies that pay interest</p></div><div class="tl-col-body" data-draw="prod-Bonds" data-source="products" tabindex="0" aria-label="Bonds list"></div></div>
+      <div class="tl-card tl-col" id="prod-fx" data-acc="6"><div class="tl-col-head"><h2 class="tl-h">Currencies &amp; cash</h2><p class="tl-col-count">Major currencies and the dollar–rupee rate</p></div><div class="tl-col-body" data-draw="prod-Currencies" data-source="products" tabindex="0" aria-label="Currencies list"></div></div>
+    </div>
+  </section>
+
+  <!-- PROGRESS -->
+  <section class="tl-panel" id="progress" role="tabpanel" hidden>
+    <p class="tl-intro">How the practice account is doing. It only moves when a practice trade closes.</p>
+    <div class="tl-kpis">
+      <div class="tl-card" id="kpi-balance" data-embeddable>
+        <p class="tl-label">Paper balance</p>
+        <p class="tl-big dash-skeleton" data-draw="k-balance" data-source="summary" data-field="balance" data-row="0">—</p>
+        <p class="tl-small">Started at $1,000 · <span data-draw="k-goal" data-source="summary" data-field="goal_pct" data-row="0">—</span> of the way to $10,000</p>
+      </div>
+      <div class="tl-card" id="kpi-weeks">
+        <p class="tl-label">Green vs red weeks</p>
+        <p class="tl-big dash-skeleton"><span data-draw="k-green" data-source="summary" data-field="green_weeks" data-row="0">—</span> / <span data-draw="k-red" data-source="summary" data-field="red_weeks" data-row="0">—</span></p>
+        <p class="tl-small">Weeks where closed practice trades made or lost money</p>
+      </div>
+      <div class="tl-card" id="kpi-winrate">
+        <p class="tl-label">Trades won</p>
+        <p class="tl-big dash-skeleton" data-draw="k-winrate" data-source="summary" data-field="win_rate" data-row="0">—</p>
+        <p class="tl-small"><span data-draw="k-wins" data-source="summary" data-field="wins" data-row="0">—</span> of <span data-draw="k-closed" data-source="summary" data-field="closed" data-row="0">—</span> closed trades</p>
+      </div>
+      <div class="tl-card" id="kpi-checks">
+        <p class="tl-label">Checks run</p>
+        <p class="tl-big dash-skeleton" data-draw="k-checks" data-source="summary" data-field="checks" data-row="0">—</p>
+        <p class="tl-small"><span data-draw="k-yes" data-source="summary" data-field="yes_days" data-row="0">—</span> found an opportunity</p>
+      </div>
+    </div>
+    <div class="tl-card" id="equity-card" data-embeddable>
+      <h2 class="tl-h">Paper balance over time</h2>
+      <div class="tl-chart" data-draw="equity" data-source="equity"></div>
+    </div>
+    <div class="tl-card" id="trades-card">
+      <h2 class="tl-h">All practice trades</h2>
+      <div class="tl-scroll">
+        <table class="tl-table" data-source="trades" data-row-key="id">
+          <thead><tr><th data-field="date">Date</th><th data-field="market">Market</th><th data-field="ticker">Ticker</th><th data-field="strategy">Strategy</th><th data-field="status">Result</th><th data-field="r_multiple">R</th><th data-field="pnl_usd">P&amp;L</th></tr></thead>
+          <tbody data-draw="trade-rows"></tbody>
+        </table>
+      </div>
+      <p class="tl-empty" data-empty-for="trades" hidden>No practice trades yet.</p>
+    </div>
+  </section>
+</div>
+
+<script>
+  window.TL = {
+    rows(id) { const d = dash.data(id); return { status: d.status, rows: d.status === 'ok' && Array.isArray(d.data) ? d.data : [] }; },
+    usd(v) { return d3.format('$,.2f')(v); },
+    signedUsd(v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + d3.format('$,.2f')(Math.abs(v)); },
+    num(v) { const n = +v; return v === null || v === undefined || v === '' || isNaN(n) ? null : n; },
+    el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; },
+    verdictPill(v) { const t = v === 'YES' ? 'Opportunity' : v === 'CLOSED' ? 'Market closed' : 'Sit out'; return TL.el('span', t, 'tl-pill ' + (v === 'YES' ? 'tl-ok' : 'tl-muted')); },
+    closed(r) { return ['won', 'lost', 'scratch'].includes(r.status); },
+    GLOSS: {
+      'RSI-2': 'A quick "how oversold is it" score from 0 to 100, using only the last 2 days. Below 10 means the price fell hard and fast, and those drops often bounce back.',
+      '200-day': 'The average price over the last 200 trading days (about 10 months). Above it means a long-term uptrend; below it means a downtrend.',
+      'Trend filter': 'Own it only while its price is above its 200-day average; step aside into cash when it falls below. Aims to dodge big crashes.',
+      'Buy the dip': 'Buy after a sharp short-term drop while the long-term trend is still up, then sell on the bounce, usually within a few days.',
+      'Opening range breakout': 'Watch the first 15 minutes after the open. If the price then pushes above that early high, buy, and close out the same day.',
+      'Monthly rotation': 'Once a month, move the money into whichever asset rose most over the last 6 months, or into cash if none did.',
+      'rotation': 'Once a month, move the money into whichever asset rose most over the last 6 months, or into cash if none did.',
+      '13F': 'A report big funds file each quarter listing what they own. It comes out up to 45 days after the quarter ends, so it is old news.',
+      'Form 4': 'A filing a company insider (CEO, director) must make within 2 business days of buying or selling their own company\'s stock.',
+      'Win rate': 'Share of trades that made money.',
+      '1 yr': 'Total change over the last 12 months, including dividends.',
+      '5 yr': 'Average yearly growth over the last 5 years, including dividends.',
+      'Worst drop 5y': 'The biggest fall from a high point to a low point in the last 5 years.',
+      'Bad weeks': 'Average move of this product in weeks when its home market (S&P 500 or Nifty 50) fell more than 2%. Positive means it tended to rise while the market fell.',
+      'JEPQ': 'Like JEPI, but on the tech-heavy Nasdaq-100: big stocks plus options sold for monthly income.',
+      'XYLD': 'An ETF that owns the S&P 500 and sells covered calls on all of it every month for income.',
+      'QYLD': 'An ETF that owns the Nasdaq-100 and sells covered calls on all of it every month for income.',
+      'Covered calls': 'You own a stock and sell someone the right to buy it from you at a set price. You keep the fee, but give up gains above that price.',
+      'Yield': 'Cash paid out each year as a % of the price. 3% on $1,000 is about $30 a year, paid every quarter (or monthly).',
+      'Payout growth': 'How fast the cash payments themselves have grown each year, over the last 5 years.',
+      'SCHD': 'An ETF of about 100 financially strong US companies that pay and raise dividends.',
+      'DGRO': 'An ETF of US companies that have raised their dividend 5+ years in a row.',
+      'VIG': 'An ETF of US companies that have raised their dividend 10+ years in a row.',
+      'JEPI': 'An ETF of big US stocks that also sells options on them for extra monthly income, giving up some upside.',
+      'VYM': 'An ETF of US companies with above-average dividends.',
+      'HDV': 'An ETF of about 75 US companies with high dividends.',
+      'NOBL': 'An ETF of S&P 500 companies that have raised dividends 25+ years in a row.',
+      'Per trade': 'Average result per trade. A % is the average gain; R is in units of what was risked (+0.5R = made half of what was risked).',
+      'Per year': 'Average yearly growth over the whole test.',
+      'vs buy & hold': 'The same number if you had simply bought and held, for comparison.',
+      'Worst drop': 'The biggest fall from a high point to a later low point. Shows how painful the worst stretch was.',
+      'Green months': 'Share of months that ended with a gain.',
+      'Trades': 'How many trades the test made.',
+      'Switches': 'How many times the monthly rotation changed what it held.',
+      'SPY': 'An ETF holding the S&P 500, the 500 largest US companies.',
+      'QQQ': 'An ETF holding the Nasdaq-100: the 100 largest non-financial Nasdaq companies, tech-heavy.',
+      'EFA': 'An ETF of large companies in developed countries outside the US and Canada.',
+      'TLT': 'An ETF of long-term (20+ year) US government bonds.',
+      'IEF': 'An ETF of mid-term (7–10 year) US government bonds.',
+      'SHY': 'An ETF of short-term (1–3 year) US government bonds. Behaves almost like cash.',
+      'GLD': 'An ETF that holds physical gold.',
+      'SLV': 'An ETF that holds physical silver.',
+      'USO': 'An ETF that tracks the price of crude oil.',
+      'DBC': 'An ETF of a broad mix of commodities: energy, metals and crops.',
+      'UUP': 'An ETF that rises when the US dollar strengthens against other major currencies.',
+      'FXE': 'An ETF that tracks the euro against the US dollar.',
+      'FXY': 'An ETF that tracks the Japanese yen against the US dollar.',
+      'NIFTYBEES': 'An Indian ETF holding the Nifty 50, India\'s 50 largest companies.',
+      'BANKBEES': 'An Indian ETF holding the Bank Nifty, India\'s biggest bank stocks.',
+      'JUNIORBEES': 'An Indian ETF holding the Nifty Next 50: the 50 companies just below the Nifty 50.',
+      'GOLDBEES': 'An Indian ETF that holds gold, priced in rupees.',
+      'Nifty 50': 'India\'s main stock index: its 50 largest companies.',
+      'NANC': 'An ETF that copies stock trades disclosed by Democratic members of Congress.',
+      'GOP': 'An ETF (formerly KRUZ) that copies stock trades disclosed by Republican members of Congress.',
+      'GURU': 'An ETF that copies top hedge funds\' biggest holdings from their 13F filings.',
+      'ETF': 'A fund that trades like a single stock but holds a whole basket of things.',
+    },
+    termify(text) {
+      const frag = document.createDocumentFragment(); const s = String(text ?? '');
+      const keys = Object.keys(TL.GLOSS).sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+      const re = new RegExp('(^|[^A-Za-z0-9])(' + keys.join('|') + ')(?![A-Za-z0-9])', 'g');
+      let last = 0, m; const used = new Set();
+      while ((m = re.exec(s))) {
+        const start = m.index + m[1].length, term = m[2];
+        if (used.has(term)) continue;
+        used.add(term);
+        frag.appendChild(document.createTextNode(s.slice(last, start)));
+        const sp = document.createElement('span'); sp.className = 'tl-term'; sp.tabIndex = 0; sp.dataset.tip = TL.GLOSS[term]; sp.textContent = term;
+        frag.appendChild(sp); last = start + term.length;
+      }
+      frag.appendChild(document.createTextNode(s.slice(last)));
+      return frag;
+    },
+  };
+
+  // Accent colors per product type (theme-aware series colors)
+  window.TL.acc = (i) => dash.colors[i % dash.colors.length] || 'var(--color-fg-muted)';
+  document.querySelectorAll('.tl-col[data-acc]').forEach((c) => c.style.setProperty('--acc', TL.acc(+c.dataset.acc)));
+  window.TL.GROUPACC = { 'Index funds': 0, 'Dividend': 1, 'Opportunities': 2, 'Hedge': 3, 'Precious metals': 4, 'Energy': 7, 'Industrial & food': 8, 'Government': 5, 'Company': 9, 'Mixed': 5, 'Currencies': 6 };
+  window.TL.KINDACC = { 'Backtest': 0, 'Copycat ETF': 2, 'Research': 3, 'Combined portfolio': 8, 'Dividend fund': 1, 'Income fund': 1, 'Compounding test': 5, 'Collect income': 9 };
+
+  // Tabs
+  function showTab(name) {
+    document.querySelectorAll('.tl-tab').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === name)));
+    document.querySelectorAll('.tl-panel').forEach((p) => { p.hidden = p.id !== name; });
+  }
+  document.querySelectorAll('.tl-tab').forEach((b) => b.addEventListener('click', () => { showTab(b.dataset.tab); dash.setLink(b.dataset.tab); }));
+  const start = (location.hash || '').slice(1);
+  if (['today', 'journal', 'lab', 'products', 'progress'].includes(start)) showTab(start);
+
+  document.querySelectorAll('.tl-market').forEach((s) => {
+    s.value = dash.params().market || '';
+    s.addEventListener('change', () => dash.setParams({ market: s.value }));
+  });
+
+  dash.calc('summary', {
+    title: 'Practice account summary',
+    description: 'Balance (starting $1,000 plus closed trade P&L), win rate, green and red weeks, and check counts.',
+    inputs: ['trades', 'checks'],
+    fn: (trades, checks) => {
+      const closed = (trades || []).filter((r) => ['won', 'lost', 'scratch'].includes(r.status));
+      const pnl = closed.reduce((a, r) => a + (+r.pnl_usd || 0), 0);
+      const wins = closed.filter((r) => r.status === 'won').length;
+      const byWeek = {};
+      closed.forEach((r) => {
+        const d = new Date(String(r.exit_date || r.date) + 'T12:00:00Z');
+        if (isNaN(d)) return;
+        const monday = new Date(d); monday.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
+        const k = monday.toISOString().slice(0, 10);
+        byWeek[k] = (byWeek[k] || 0) + (+r.pnl_usd || 0);
+      });
+      const weeks = Object.values(byWeek);
+      const balance = 1000 + pnl;
+      return [{
+        balance: Math.round(balance * 100) / 100,
+        pnl: Math.round(pnl * 100) / 100,
+        closed: closed.length,
+        wins,
+        win_rate: closed.length ? Math.round((wins / closed.length) * 1000) / 10 : null,
+        green_weeks: weeks.filter((w) => w > 0).length,
+        red_weeks: weeks.filter((w) => w < 0).length,
+        checks: (checks || []).length,
+        yes_days: (checks || []).filter((r) => r.verdict === 'YES').length,
+        goal_pct: Math.round((balance / 10000) * 1000) / 10,
+      }];
+    },
+  });
+
+  dash.calc('equity', {
+    title: 'Paper balance after each closed trade',
+    description: 'Running balance from $1,000, adding each closed practice trade in date order.',
+    inputs: ['trades'],
+    fn: (trades) => {
+      const closed = (trades || []).filter((r) => ['won', 'lost', 'scratch'].includes(r.status))
+        .sort((a, b) => String(a.exit_date || a.date).localeCompare(String(b.exit_date || b.date)));
+      let bal = 1000; const out = [{ step: 0, date: 'Start', ticker: '', balance: 1000 }];
+      closed.forEach((r, i) => { bal += (+r.pnl_usd || 0); out.push({ step: i + 1, date: String(r.exit_date || r.date), ticker: r.ticker || '', balance: Math.round(bal * 100) / 100 }); });
+      return out;
+    },
+  });
+
+  dash.calc('scoreboard', {
+    title: 'Practice results by strategy',
+    description: 'Groups practice trades by strategy and market: closed and open counts, share won, average R and total P&L.',
+    inputs: ['trades'],
+    fn: (trades) => {
+      const g = {};
+      (trades || []).forEach((r) => {
+        const key = (r.strategy || 'Other') + ' | ' + (r.market || '');
+        const x = g[key] || (g[key] = { key, strategy: r.strategy || 'Other', market: r.market || '', closed: 0, open: 0, wins: 0, rsum: 0, pnl: 0 });
+        if (['won', 'lost', 'scratch'].includes(r.status)) { x.closed++; if (r.status === 'won') x.wins++; x.rsum += (+r.r_multiple || 0); x.pnl += (+r.pnl_usd || 0); }
+        else if (r.status === 'planned' || r.status === 'open') x.open++;
+      });
+      return Object.values(g).map((x) => ({ key: x.key, strategy: x.strategy, market: x.market, closed: x.closed, open: x.open,
+        win_rate: x.closed ? Math.round((x.wins / x.closed) * 1000) / 10 : null,
+        avg_r: x.closed ? Math.round((x.rsum / x.closed) * 100) / 100 : null,
+        pnl: Math.round(x.pnl * 100) / 100 }));
+    },
+  });
+
+  dash.calc('labcounts', {
+    title: 'Strategy lab verdict counts',
+    description: 'How many tested ideas are promising, still testing, or weak.',
+    inputs: ['backtests'],
+    fn: (backtests) => [{
+      promising: (backtests || []).filter((r) => r.verdict === 'Promising').length,
+      testing: (backtests || []).filter((r) => r.verdict === 'Testing').length,
+      weak: (backtests || []).filter((r) => r.verdict === 'Weak').length,
+    }],
+  });
+</script>
+
+<script>
+  // TODAY
+  function latestCheck(market) {
+    const { status, rows } = TL.rows('checks');
+    return { status, row: rows.filter((r) => r.market === market).sort((a, b) => String(b.date).localeCompare(String(a.date)))[0] };
+  }
+  function todayCard(market, firstRun) {
+    dash.draw('today-' + market.toLowerCase(), (el) => {
+      el.replaceChildren();
+      const { status, row } = latestCheck(market);
+      if (status === 'error') { el.appendChild(TL.el('p', 'Could not load the checks.', 'tl-empty tl-bad')); return; }
+      if (status !== 'ok') { el.appendChild(TL.el('p', 'Loading…', 'tl-empty')); return; }
+      if (!row) { el.appendChild(TL.el('p', 'No check yet. ' + firstRun, 'tl-empty')); return; }
+      const top = TL.el('div', null, 'tl-row'); top.style.marginTop = 'var(--cds-gap-xs)';
+      top.appendChild(TL.verdictPill(row.verdict)); top.appendChild(TL.el('span', row.date, 'tl-small'));
+      el.appendChild(top);
+      if (row.summary) el.appendChild(TL.el('p', row.summary, 'tl-p'));
+      const meta = TL.el('div', null, 'tl-stats');
+      if (row.trend) meta.appendChild(TL.el('span', row.trend));
+      if (TL.num(row.vix) !== null) meta.appendChild(TL.el('span', 'Fear gauge (VIX): ' + d3.format('.1f')(+row.vix)));
+      if (row.events) meta.appendChild(TL.el('span', 'Events: ' + row.events));
+      el.appendChild(meta);
+    });
+  }
+  todayCard('US', 'The first US check runs Monday around 8:50 a.m.');
+  todayCard('India', 'The first India check arrives Sunday night around 10:17 p.m. your time.');
+
+  dash.draw('today-trades', (el) => {
+    el.replaceChildren();
+    const { status, rows } = TL.rows('trades');
+    if (status === 'error') { el.appendChild(TL.el('p', 'Could not load the trades.', 'tl-empty tl-bad')); return; }
+    const live = rows.filter((r) => r.status === 'planned' || r.status === 'open');
+    if (!live.length) { el.appendChild(TL.el('p', 'None right now. A check adds one only when it finds a real opportunity.', 'tl-empty')); return; }
+    const ul = TL.el('ul');
+    live.forEach((r) => ul.appendChild(TL.el('li', `${r.market} · ${r.ticker} · ${r.strategy}: buy near ${r.entry}, stop ${r.stop}, target ${r.target} (${r.status})`)));
+    el.appendChild(ul);
+  });
+
+  ['promising', 'testing', 'weak'].forEach((k) => dash.draw('lab-count-' + k, (el) => {
+    const d = dash.data('labcounts'); el.textContent = d.status === 'ok' && d.data ? String(d.data[0][k]) : '—';
+  }));
+
+  // OPPORTUNITY BOARD
+  dash.draw('opp-asof', (el) => {
+    const { rows } = TL.rows('signals'); const d = rows.map((r) => r.as_of).filter(Boolean).sort().pop();
+    el.textContent = d ? 'Prices as of ' + d3.utcFormat('%b %-d, %Y')(new Date(d + 'T00:00:00Z')) + '.' : '';
+  });
+  dash.draw('opp', (el) => {
+    el.replaceChildren();
+    const { status, rows } = TL.rows('signals');
+    if (status === 'error') { el.appendChild(TL.el('p', 'Could not load the board.', 'tl-empty tl-bad')); return; }
+    if (status !== 'ok') { el.appendChild(TL.el('p', 'Loading…', 'tl-empty')); return; }
+    const COLS = [
+      ['Monthly rotation', 'Next month\'s rotation picks', 8],
+      ['Buy the dip', 'Dip-buy setups', 1],
+      ['Trend filter', 'Trends turning up', 0],
+      ['Trend exit', 'Trends turning down (step aside)', 7],
+    ];
+    COLS.forEach(([key, title, acc]) => {
+      const items = rows.filter((r) => r.strategy === key);
+      if (!items.length) return;
+      const col = TL.el('div', null, 'tl-opp-col'); col.style.setProperty('--gacc', TL.acc(acc));
+      const h = TL.el('h3'); h.appendChild(TL.termify(title)); col.appendChild(h);
+      items.sort((a, b) => String(a.market).localeCompare(String(b.market))).forEach((r) => {
+        const it = TL.el('div', null, 'tl-opp-item');
+        const top = TL.el('div'); top.appendChild(TL.el('b', r.key === undefined ? (r.name || r.ticker) : r.name));
+        const chip = TL.el('span', null, 'tl-chip'); chip.style.marginLeft = 'var(--cds-gap-xs)'; chip.appendChild(TL.termify(r.ticker)); chip.appendChild(document.createTextNode(', ' + r.market)); top.appendChild(chip);
+        it.appendChild(top);
+        const w = TL.el('p', null, 'tl-prod-what'); w.appendChild(TL.termify(r.why)); it.appendChild(w);
+        col.appendChild(it);
+      });
+      el.appendChild(col);
+    });
+    if (!el.children.length) el.appendChild(TL.el('p', 'No strategy is signalling right now. That is normal: most days the answer is "wait".', 'tl-empty'));
+  });
+
+  // JOURNAL
+  dash.draw('journal', (el) => {
+    el.replaceChildren();
+    const m = dash.params().market || '';
+    const pick = (id) => TL.rows(id).rows.filter((r) => !m || r.market === m);
+    const st = ['checks', 'news', 'trades'].map((id) => dash.data(id).status);
+    if (st.includes('error')) { el.appendChild(TL.el('p', 'Part of the journal failed to load.', 'tl-empty tl-bad')); }
+    const checks = pick('checks'), news = pick('news'), trades = pick('trades');
+    const dates = Array.from(new Set([...checks, ...news, ...trades].map((r) => String(r.date)))).sort().reverse();
+    if (!dates.length) {
+      el.appendChild(TL.el('p', st.includes('loading') ? 'Loading…' : 'Nothing logged yet. Each morning check adds a day here: its verdict, the news it flagged and any practice trade.', 'tl-empty'));
+      return;
+    }
+    dates.forEach((date) => {
+      const card = TL.el('div', null, 'tl-card tl-day');
+      card.appendChild(TL.el('h3', d3.utcFormat('%a %b %-d, %Y')(new Date(date + 'T00:00:00Z'))));
+      checks.filter((r) => String(r.date) === date).forEach((r) => {
+        const row = TL.el('div', null, 'tl-row'); row.appendChild(TL.el('b', r.market)); row.appendChild(TL.verdictPill(r.verdict));
+        if (r.summary) row.appendChild(TL.el('span', r.summary));
+        card.appendChild(row);
+      });
+      const n = news.filter((r) => String(r.date) === date);
+      if (n.length) {
+        card.appendChild(TL.el('p', 'News', 'tl-small'));
+        const ul = TL.el('ul');
+        n.forEach((r) => {
+          const li = TL.el('li');
+          li.appendChild(TL.el('span', `${r.market}${r.tag ? ' · ' + r.tag : ''}: `, 'tl-muted'));
+          if (typeof r.url === 'string' && /^https?:\/\//.test(r.url)) { const a = TL.el('a', r.headline || r.url); a.href = r.url; a.target = '_blank'; a.rel = 'noopener'; li.appendChild(a); }
+          else li.appendChild(TL.el('span', r.headline || ''));
+          ul.appendChild(li);
+        });
+        card.appendChild(ul);
+      }
+      const t = trades.filter((r) => String(r.date) === date);
+      if (t.length) {
+        card.appendChild(TL.el('p', 'Practice trades', 'tl-small'));
+        const ul = TL.el('ul');
+        t.forEach((r) => {
+          const R = TL.num(r.r_multiple);
+          const res = TL.closed(r) ? `${r.status}${R !== null ? ' ' + (R > 0 ? '+' : '') + R.toFixed(2) + 'R' : ''}` : r.status;
+          ul.appendChild(TL.el('li', `${r.market} · ${r.ticker} · ${r.strategy}: entry ${r.entry}, stop ${r.stop}, target ${r.target} → ${res}`, r.status === 'won' ? 'tl-ok' : r.status === 'lost' ? 'tl-bad' : ''));
+        });
+        card.appendChild(ul);
+      }
+      el.appendChild(card);
+    });
+  });
+
+  // STRATEGY LAB
+  function labGroup(verdict, name) {
+    dash.draw(name, (el) => {
+      el.replaceChildren();
+      const { status, rows } = TL.rows('backtests');
+      if (status === 'error') { el.appendChild(TL.el('p', 'Could not load the strategy lab.', 'tl-empty tl-bad')); return; }
+      const mk = dash.params().market || '';
+      const list = rows.filter((r) => r.verdict === verdict && (!mk || r.market === mk)).sort((a, b) => String(a.strategy).localeCompare(String(b.strategy)));
+      if (!list.length) { el.appendChild(TL.el('p', status === 'ok' ? 'None yet.' : 'Loading…', 'tl-empty')); return; }
+      list.forEach((r) => {
+        const c = TL.el('div', null, 'tl-card tl-lab-card v-' + verdict); c.id = 'lab-' + r.id;
+        const lbl = TL.el('p', null, 'tl-label');
+        const kind = TL.el('span', r.kind || 'Backtest', 'tl-lab-kind'); kind.style.setProperty('--kacc', TL.acc(TL.KINDACC[r.kind || 'Backtest'] ?? 0)); lbl.appendChild(kind);
+        const meta = TL.el('span'); meta.style.marginLeft = 'var(--cds-gap-sm)'; meta.appendChild(TL.termify((r.ticker || '') + (r.period ? ', ' + r.period : ''))); lbl.appendChild(meta); c.appendChild(lbl);
+        const h3 = TL.el('h3', null, 'tl-h'); h3.appendChild(TL.termify(r.strategy)); c.appendChild(h3);
+        if (r.headline) c.appendChild(TL.el('p', r.headline, 'tl-take'));
+        if (r.how) { const p = TL.el('p', null, 'tl-how'); p.appendChild(document.createTextNode('How it works: ')); p.appendChild(TL.termify(r.how)); c.appendChild(p); }
+        if (r.plain) c.appendChild(TL.el('p', r.plain, 'tl-p'));
+        const s = TL.el('div', null, 'tl-stats');
+        const stat = (label, field, txt, cls) => {
+          if (txt === null || txt === undefined || txt === '') return;
+          const w = TL.el('span'); w.appendChild(TL.termify(label)); w.appendChild(document.createTextNode(' ')); const b = TL.el('b', txt, cls);
+          b.dataset.source = 'backtests'; b.dataset.field = field; b.dataset.where = 'id=' + encodeURIComponent(r.id);
+          w.appendChild(b); s.appendChild(w);
+        };
+        const pct = (v) => (TL.num(v) === null ? null : d3.format('.1f')(+v) + '%');
+        stat('Yield', 'yield_pct', pct(r.yield_pct), 'tl-ok');
+        stat('Payout growth', 'div_growth_pct', TL.num(r.div_growth_pct) === null ? null : d3.format('.1f')(+r.div_growth_pct) + '%/yr');
+        stat('Win rate', 'win_rate', pct(r.win_rate));
+        stat('Per trade', 'per_trade', r.per_trade, String(r.per_trade || '').startsWith('-') ? 'tl-bad' : '');
+        stat('Per year', 'cagr_pct', pct(r.cagr_pct));
+        stat('vs buy & hold', 'buyhold_cagr_pct', pct(r.buyhold_cagr_pct));
+        stat('Worst drop', 'max_drawdown_pct', pct(r.max_drawdown_pct), 'tl-bad');
+        stat('vs buy & hold', 'buyhold_max_dd_pct', pct(r.buyhold_max_dd_pct));
+        stat('Green months', 'green_months_pct', pct(r.green_months_pct));
+        stat('Put in', 'contributed_usd', TL.num(r.contributed_usd) === null ? null : d3.format('$,.0f')(+r.contributed_usd));
+        stat('Ended with', 'final_usd', TL.num(r.final_usd) === null ? null : d3.format('$,.0f')(+r.final_usd), 'tl-ok');
+        stat('Trades', 'trades', TL.num(r.trades) === null ? null : String(r.trades));
+        stat('Switches', 'switches', TL.num(r.switches) === null ? null : String(r.switches));
+        c.appendChild(s);
+        el.appendChild(c);
+      });
+    });
+  }
+  labGroup('Promising', 'lab-promising'); labGroup('Testing', 'lab-testing'); labGroup('Weak', 'lab-weak');
+
+  dash.draw('score-rows', (tbody) => {
+    tbody.replaceChildren();
+    const d = dash.data('scoreboard'); const mk = dash.params().market || '';
+    const rows = (d.status === 'ok' && Array.isArray(d.data) ? d.data : []).filter((r) => (!mk || r.market === mk) && (r.closed || r.open))
+      .sort((a, b) => (b.avg_r ?? -99) - (a.avg_r ?? -99));
+    rows.forEach((r) => {
+      const tr = document.createElement('tr'); tr.dataset.key = r.key;
+      tr.appendChild(TL.el('td', r.strategy)); tr.appendChild(TL.el('td', r.market));
+      tr.appendChild(TL.el('td', r.closed)); tr.appendChild(TL.el('td', r.open));
+      tr.appendChild(TL.el('td', r.win_rate === null ? '—' : r.win_rate + '%'));
+      tr.appendChild(TL.el('td', r.avg_r === null ? '—' : (r.avg_r > 0 ? '+' : '') + r.avg_r.toFixed(2) + 'R', r.avg_r > 0 ? 'tl-ok' : r.avg_r < 0 ? 'tl-bad' : ''));
+      tr.appendChild(TL.el('td', TL.signedUsd(r.pnl), r.pnl > 0 ? 'tl-ok' : r.pnl < 0 ? 'tl-bad' : ''));
+      tbody.appendChild(tr);
+    });
+  });
+  dash.onData(() => {
+    const d = dash.data('scoreboard'); const mk = dash.params().market || '';
+    const n = (d.status === 'ok' && Array.isArray(d.data) ? d.data : []).filter((r) => (!mk || r.market === mk) && (r.closed || r.open)).length;
+    document.querySelectorAll('[data-empty-for="score"]').forEach((e) => { e.hidden = !(d.status === 'ok' && n === 0); });
+  });
+
+  // PRODUCTS
+  const SUBNOTES = {
+    'Index funds': 'Whole markets in one purchase. The base of most portfolios.',
+    'Dividend': 'Screened from 110 big US and Indian dividend payers: raised the dividend nearly every year, no big cuts, payouts growing 3%+ a year, and 5%+ yearly growth over 5 years. Based on price and dividend history only; company finances not checked yet.',
+    'Opportunities': 'Strongest risers lately among big companies, still in an uptrend. Plus any insider, Congress or big-investor buys the morning checks flag.',
+    'Hedge': 'Things that fall less, or even rise, when the market drops.',
+  };
+  const ORDER = { Stocks: ['Index funds', 'Dividend', 'Opportunities', 'Hedge'], Commodities: ['Precious metals', 'Energy', 'Industrial & food'], Bonds: ['Government', 'Company', 'Mixed'], 'Currencies & cash': ['Currencies'] };
+  dash.draw('prod-asof', (el) => {
+    const { rows } = TL.rows('products'); const d = rows.map((r) => r.as_of).filter(Boolean).sort().pop();
+    el.textContent = d ? 'Numbers as of ' + d3.utcFormat('%b %-d, %Y')(new Date(d + 'T00:00:00Z')) + '.' : '';
+  });
+  function prodCol(cat, drawName) {
+    dash.draw(drawName, (el) => {
+      el.replaceChildren();
+      const { status, rows } = TL.rows('products'); const mk = dash.params().market || '';
+      if (status === 'error') { el.appendChild(TL.el('p', 'Could not load products.', 'tl-empty tl-bad')); return; }
+      if (status !== 'ok') { el.appendChild(TL.el('p', 'Loading…', 'tl-empty')); return; }
+      const list = rows.filter((r) => r.category === cat && (!mk || r.market === mk));
+      (ORDER[cat] || []).forEach((grp) => {
+        const items = list.filter((r) => r.group === grp).sort((a, b) => (a.market === b.market ? 0 : a.market === 'US' ? -1 : 1));
+        const flagged = cat === 'Stocks' && grp === 'Opportunities'
+          ? TL.rows('trades').rows.filter((t) => ['Insider buy', 'Congress trade', 'Bulk/block deal'].includes(t.strategy) && (t.status === 'planned' || t.status === 'open') && (!mk || t.market === mk))
+          : [];
+        if (!items.length && !flagged.length) return;
+        const g = TL.el('div', null, 'tl-grp'); g.style.setProperty('--gacc', TL.acc(TL.GROUPACC[grp] ?? 0)); el.appendChild(g);
+        const gh = TL.el('h3', grp, 'tl-sub-h'); gh.appendChild(TL.el('span', String(items.length + flagged.length), 'tl-n')); g.appendChild(gh);
+        if (SUBNOTES[grp]) g.appendChild(TL.el('p', SUBNOTES[grp], 'tl-sub-note'));
+        flagged.forEach((t) => {
+          const d = TL.el('div', null, 'tl-prod tl-flag');
+          const top = TL.el('div', null, 'tl-prod-top'); top.appendChild(TL.el('span', t.ticker, 'tl-prod-name')); top.appendChild(TL.el('span', 'Flagged today: ' + t.strategy + ', ' + t.market, 'tl-chip tl-ok')); d.appendChild(top);
+          if (t.why) d.appendChild(TL.el('p', t.why, 'tl-prod-what'));
+          g.appendChild(d);
+        });
+        items.forEach((r) => {
+          const d = TL.el('div', null, 'tl-prod'); d.id = 'prod-' + r.id;
+          const top = TL.el('div', null, 'tl-prod-top');
+          const nm = TL.el('span', null, 'tl-prod-name'); nm.appendChild(TL.termify(r.name)); top.appendChild(nm);
+          const chip = TL.el('span', null, 'tl-chip'); chip.appendChild(TL.termify(r.ticker)); chip.appendChild(document.createTextNode(', ' + r.market)); top.appendChild(chip);
+          d.appendChild(top);
+          d.appendChild(TL.el('p', r.what, 'tl-prod-what'));
+          const s = TL.el('div', null, 'tl-stats'); s.style.marginTop = '4px';
+          const stat = (label, field, txt, cls) => {
+            if (txt === null) return;
+            const w = TL.el('span'); w.appendChild(TL.termify(label)); w.appendChild(document.createTextNode(' '));
+            const b = TL.el('b', txt, cls); b.dataset.source = 'products'; b.dataset.field = field; b.dataset.where = 'id=' + encodeURIComponent(r.id); w.appendChild(b); s.appendChild(w);
+          };
+          const pc = (v, signed) => (TL.num(v) === null ? null : (signed && +v > 0 ? '+' : '') + d3.format('.1f')(+v) + '%');
+          const gc = (v) => (TL.num(v) === null ? '' : +v > 0 ? 'tl-ok' : +v < 0 ? 'tl-bad' : '');
+          stat('1 yr', 'ret_1y', pc(r.ret_1y, true), gc(r.ret_1y));
+          stat('5 yr', 'cagr_5y', TL.num(r.cagr_5y) === null ? null : pc(r.cagr_5y, true) + '/yr', gc(r.cagr_5y));
+          stat('Worst drop 5y', 'max_dd_5y', pc(r.max_dd_5y), 'tl-bad');
+          stat('Yield', 'yield_pct', pc(r.yield_pct));
+          stat('Bad weeks', 'bad_weeks_avg', pc(r.bad_weeks_avg, true), gc(r.bad_weeks_avg));
+          d.appendChild(s);
+          g.appendChild(d);
+        });
+      });
+      if (!el.children.length) el.appendChild(TL.el('p', 'Nothing here for this market.', 'tl-empty'));
+    });
+  }
+  prodCol('Stocks', 'prod-Stocks'); prodCol('Commodities', 'prod-Commodities'); prodCol('Bonds', 'prod-Bonds'); prodCol('Currencies & cash', 'prod-Currencies');
+
+  // PROGRESS
+  function kpi(name, field, fmt) {
+    dash.draw(name, (el) => {
+      const d = dash.data('summary');
+      if (d.status !== 'loading') { el.classList.remove('dash-skeleton'); const p = el.closest('.dash-skeleton'); if (p) p.classList.remove('dash-skeleton'); }
+      const row = d.status === 'ok' && d.data && d.data[0]; const v = row ? row[field] : null;
+      el.textContent = v === null || v === undefined ? '—' : fmt(v);
+    });
+  }
+  kpi('k-balance', 'balance', TL.usd); kpi('k-goal', 'goal_pct', (v) => v + '%');
+  kpi('k-green', 'green_weeks', String); kpi('k-red', 'red_weeks', String);
+  kpi('k-winrate', 'win_rate', (v) => v + '%'); kpi('k-wins', 'wins', String); kpi('k-closed', 'closed', String);
+  kpi('k-checks', 'checks', String); kpi('k-yes', 'yes_days', String);
+
+  dash.draw('trade-rows', (tbody) => {
+    tbody.replaceChildren();
+    const { rows } = TL.rows('trades');
+    rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).forEach((r) => {
+      const tr = document.createElement('tr'); tr.dataset.key = r.id;
+      [r.date, r.market, r.ticker, r.strategy, r.status].forEach((v) => tr.appendChild(TL.el('td', v ?? '—')));
+      const R = TL.num(r.r_multiple); tr.appendChild(TL.el('td', R === null ? '—' : (R > 0 ? '+' : '') + R.toFixed(2) + 'R', R > 0 ? 'tl-ok' : R < 0 ? 'tl-bad' : ''));
+      const P = TL.num(r.pnl_usd); tr.appendChild(TL.el('td', P === null ? '—' : TL.signedUsd(P), P > 0 ? 'tl-ok' : P < 0 ? 'tl-bad' : ''));
+      tbody.appendChild(tr);
+    });
+  });
+  dash.onData(() => {
+    const { status, rows } = TL.rows('trades');
+    document.querySelectorAll('[data-empty-for="trades"]').forEach((e) => { e.hidden = !(status === 'ok' && rows.length === 0); });
+  });
+
+  dash.draw('equity', (el) => {
+    el.replaceChildren();
+    const d = dash.data('equity');
+    const data = d.status === 'ok' && Array.isArray(d.data) ? d.data : [];
+    if (d.status === 'error') { el.appendChild(TL.el('p', 'The chart failed to load.', 'tl-empty tl-bad')); return; }
+    if (data.length < 2) { el.appendChild(TL.el('p', 'The line starts once the first practice trade closes.', 'tl-empty')); return; }
+    const W = Math.max(280, el.clientWidth), H = 220, m = { t: 10, r: 16, b: 20, l: 64 };
+    const x = d3.scaleLinear().domain([0, data.length - 1]).range([m.l, W - m.r]);
+    const ext = d3.extent(data, (r) => r.balance); const pad = Math.max(10, (ext[1] - ext[0]) * 0.1);
+    const y = d3.scaleLinear().domain([Math.min(ext[0], 1000) - pad, Math.max(ext[1], 1000) + pad]).nice().range([H - m.b, m.t]);
+    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Paper balance after each closed practice trade');
+    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('$,.0f')).tickSize(-(W - m.l - m.r))).call((g) => { g.select('.domain').remove(); g.selectAll('line').style('stroke', 'var(--cds-chart-grid)'); });
+    svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(1000)).attr('y2', y(1000)).style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '4 3');
+    svg.append('path').datum(data).attr('fill', 'none').style('stroke', dash.colors[0]).attr('stroke-width', 2).attr('d', d3.line().x((r) => x(r.step)).y((r) => y(r.balance)));
+    const tip = TL.el('div', null, 'tl-tip'); tip.hidden = true; el.appendChild(tip);
+    svg.selectAll('circle').data(data).join('circle').attr('cx', (r) => x(r.step)).attr('cy', (r) => y(r.balance)).attr('r', 4).style('fill', dash.colors[0])
+      .on('pointerenter', (ev, r) => { tip.hidden = false; tip.textContent = `${r.date}${r.ticker ? ' · ' + r.ticker : ''}: ${TL.usd(r.balance)}`; tip.style.left = Math.min(x(r.step), W - 170) + 'px'; tip.style.top = Math.max(0, y(r.balance) - 34) + 'px'; })
+      .on('pointerleave', () => { tip.hidden = true; });
+  });
+</script>
+
+<p class="tl-site-foot"><span data-site-updated></span>. Practice trades and public market data only. Not financial advice.</p>
+</div>
+<script>dash.start();
+addEventListener('hashchange', () => { const t = document.querySelector(`.tl-tab[data-tab="${location.hash.slice(1)}"]`); if (t) t.click(); });</script>
+</body>
+</html>
