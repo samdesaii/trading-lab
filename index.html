@@ -178,7 +178,7 @@ window.dash = (() => {
 <div class="tl">
   <header id="top">
     <h1 class="tl-title">Trading lab</h1>
-    <p class="tl-sub">Practice money only: a pretend $1,000 account, aiming for $10,000. The goal is more green than red, and small reds.</p>
+    <p class="tl-sub">Practice money only: a pretend $1,000 US account and a ₹1,00,000 India account, each aiming for 10×. The goal is more green than red, and small reds.</p>
   </header>
 
   <nav class="tl-tabs" role="tablist" aria-label="Sections">
@@ -301,27 +301,33 @@ window.dash = (() => {
 
   <!-- PROGRESS -->
   <section class="tl-panel" id="progress" role="tabpanel" hidden>
-    <p class="tl-intro">How the practice account is doing. It only moves when a practice trade closes.</p>
+    <div class="tl-row">
+      <p class="tl-intro" style="flex:1 1 300px">How the two practice accounts are doing: US in dollars, India in rupees. They only move when a practice trade closes.</p>
+      <select class="dash-select tl-market" aria-label="Market">
+        <option value="">US and India</option>
+        <option value="US">US only</option>
+        <option value="India">India only</option>
+      </select>
+    </div>
     <div class="tl-kpis">
       <div class="tl-card" id="kpi-balance" data-embeddable>
         <p class="tl-label">Paper balance</p>
-        <p class="tl-big dash-skeleton" data-draw="k-balance" data-source="summary" data-field="balance" data-row="0">—</p>
-        <p class="tl-small">Started at $1,000 · <span data-draw="k-goal" data-source="summary" data-field="goal_pct" data-row="0">—</span> of the way to $10,000</p>
+        <div data-draw="k-balance" data-source="summary"></div>
       </div>
       <div class="tl-card" id="kpi-weeks">
         <p class="tl-label">Green vs red weeks</p>
-        <p class="tl-big dash-skeleton"><span data-draw="k-green" data-source="summary" data-field="green_weeks" data-row="0">—</span> / <span data-draw="k-red" data-source="summary" data-field="red_weeks" data-row="0">—</span></p>
+        <p class="tl-big dash-skeleton"><span data-draw="k-green" data-source="summary" data-field="green_weeks">—</span> / <span data-draw="k-red" data-source="summary" data-field="red_weeks">—</span></p>
         <p class="tl-small">Weeks where closed practice trades made or lost money</p>
       </div>
       <div class="tl-card" id="kpi-winrate">
         <p class="tl-label">Trades won</p>
-        <p class="tl-big dash-skeleton" data-draw="k-winrate" data-source="summary" data-field="win_rate" data-row="0">—</p>
-        <p class="tl-small"><span data-draw="k-wins" data-source="summary" data-field="wins" data-row="0">—</span> of <span data-draw="k-closed" data-source="summary" data-field="closed" data-row="0">—</span> closed trades</p>
+        <p class="tl-big dash-skeleton" data-draw="k-winrate" data-source="summary" data-field="win_rate">—</p>
+        <p class="tl-small"><span data-draw="k-wins" data-source="summary" data-field="wins">—</span> of <span data-draw="k-closed" data-source="summary" data-field="closed">—</span> closed trades</p>
       </div>
       <div class="tl-card" id="kpi-checks">
         <p class="tl-label">Checks run</p>
-        <p class="tl-big dash-skeleton" data-draw="k-checks" data-source="summary" data-field="checks" data-row="0">—</p>
-        <p class="tl-small"><span data-draw="k-yes" data-source="summary" data-field="yes_days" data-row="0">—</span> found an opportunity</p>
+        <p class="tl-big dash-skeleton" data-draw="k-checks" data-source="summary" data-field="checks">—</p>
+        <p class="tl-small"><span data-draw="k-yes" data-source="summary" data-field="yes_days">—</span> found an opportunity</p>
       </div>
     </div>
     <div class="tl-card" id="equity-card" data-embeddable>
@@ -345,6 +351,16 @@ window.dash = (() => {
   window.TL = {
     rows(id) { const d = dash.data(id); return { status: d.status, rows: d.status === 'ok' && Array.isArray(d.data) ? d.data : [] }; },
     usd(v) { return d3.format('$,.2f')(v); },
+    ACCT: { US: { start: 1000, goal: 10000 }, India: { start: 100000, goal: 1000000 } },
+    money(v, market, signed) {
+      if (v === null || v === undefined || isNaN(+v)) return '—';
+      const n = +v, inr = market === 'India';
+      const f = new Intl.NumberFormat(inr ? 'en-IN' : 'en-US', { style: 'currency', currency: inr ? 'INR' : 'USD', maximumFractionDigits: inr ? 0 : 2, minimumFractionDigits: inr ? 0 : 2 });
+      const s = f.format(Math.abs(n));
+      return signed ? (n > 0 ? '+' : n < 0 ? '−' : '') + s : (n < 0 ? '−' : '') + s;
+    },
+    pnl(r) { return TL.num(r.market === 'India' ? r.pnl_inr : r.pnl_usd); },
+    sym(market) { return market === 'India' ? '₹' : '$'; },
     signedUsd(v) { return (v > 0 ? '+' : v < 0 ? '−' : '') + d3.format('$,.2f')(Math.abs(v)); },
     num(v) { const n = +v; return v === null || v === undefined || v === '' || isNaN(n) ? null : n; },
     el(tag, text, cls) { const e = document.createElement(tag); if (text !== undefined && text !== null) e.textContent = String(text); if (cls) e.className = cls; return e; },
@@ -447,12 +463,14 @@ window.dash = (() => {
   });
 
   dash.calc('summary', {
-    title: 'Practice account summary',
-    description: 'Balance (starting $1,000 plus closed trade P&L), win rate, green and red weeks, and check counts.',
+    title: 'Practice accounts summary',
+    description: 'One row per market: balance (US starts at $1,000, India at ₹1,00,000) plus closed-trade P&L in that market\'s own currency, win rate, green and red weeks, and check counts.',
     inputs: ['trades', 'checks'],
-    fn: (trades, checks) => {
-      const closed = (trades || []).filter((r) => ['won', 'lost', 'scratch'].includes(r.status));
-      const pnl = closed.reduce((a, r) => a + (+r.pnl_usd || 0), 0);
+    fn: (trades, checks) => ['US', 'India'].map((market) => {
+      const start = market === 'India' ? 100000 : 1000, goal = market === 'India' ? 1000000 : 10000;
+      const pnlOf = (r) => +(market === 'India' ? r.pnl_inr : r.pnl_usd) || 0;
+      const closed = (trades || []).filter((r) => r.market === market && ['won', 'lost', 'scratch'].includes(r.status));
+      const pnl = closed.reduce((a, r) => a + pnlOf(r), 0);
       const wins = closed.filter((r) => r.status === 'won').length;
       const byWeek = {};
       closed.forEach((r) => {
@@ -460,36 +478,30 @@ window.dash = (() => {
         if (isNaN(d)) return;
         const monday = new Date(d); monday.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7));
         const k = monday.toISOString().slice(0, 10);
-        byWeek[k] = (byWeek[k] || 0) + (+r.pnl_usd || 0);
+        byWeek[k] = (byWeek[k] || 0) + pnlOf(r);
       });
-      const weeks = Object.values(byWeek);
-      const balance = 1000 + pnl;
-      return [{
-        balance: Math.round(balance * 100) / 100,
-        pnl: Math.round(pnl * 100) / 100,
-        closed: closed.length,
-        wins,
+      const weeks = Object.values(byWeek); const balance = start + pnl;
+      const ch = (checks || []).filter((r) => r.market === market);
+      return { market, start, goal, balance: Math.round(balance * 100) / 100, pnl: Math.round(pnl * 100) / 100, closed: closed.length, wins,
         win_rate: closed.length ? Math.round((wins / closed.length) * 1000) / 10 : null,
-        green_weeks: weeks.filter((w) => w > 0).length,
-        red_weeks: weeks.filter((w) => w < 0).length,
-        checks: (checks || []).length,
-        yes_days: (checks || []).filter((r) => r.verdict === 'YES').length,
-        goal_pct: Math.round((balance / 10000) * 1000) / 10,
-      }];
-    },
+        green_weeks: weeks.filter((w) => w > 0).length, red_weeks: weeks.filter((w) => w < 0).length,
+        checks: ch.length, yes_days: ch.filter((r) => r.verdict === 'YES').length,
+        goal_pct: Math.round((balance / goal) * 1000) / 10 };
+    }),
   });
 
   dash.calc('equity', {
     title: 'Paper balance after each closed trade',
-    description: 'Running balance from $1,000, adding each closed practice trade in date order.',
+    description: 'Running balance per market: US from $1,000 in dollars, India from ₹1,00,000 in rupees, adding each closed practice trade in date order.',
     inputs: ['trades'],
-    fn: (trades) => {
-      const closed = (trades || []).filter((r) => ['won', 'lost', 'scratch'].includes(r.status))
+    fn: (trades) => ['US', 'India'].flatMap((market) => {
+      const start = market === 'India' ? 100000 : 1000;
+      const closed = (trades || []).filter((r) => r.market === market && ['won', 'lost', 'scratch'].includes(r.status))
         .sort((a, b) => String(a.exit_date || a.date).localeCompare(String(b.exit_date || b.date)));
-      let bal = 1000; const out = [{ step: 0, date: 'Start', ticker: '', balance: 1000 }];
-      closed.forEach((r, i) => { bal += (+r.pnl_usd || 0); out.push({ step: i + 1, date: String(r.exit_date || r.date), ticker: r.ticker || '', balance: Math.round(bal * 100) / 100 }); });
+      let bal = start; const out = [{ market, step: 0, date: 'Start', ticker: '', balance: start }];
+      closed.forEach((r, i) => { bal += +(market === 'India' ? r.pnl_inr : r.pnl_usd) || 0; out.push({ market, step: i + 1, date: String(r.exit_date || r.date), ticker: r.ticker || '', balance: Math.round(bal * 100) / 100 }); });
       return out;
-    },
+    }),
   });
 
   dash.calc('scoreboard', {
@@ -501,7 +513,7 @@ window.dash = (() => {
       (trades || []).forEach((r) => {
         const key = (r.strategy || 'Other') + ' | ' + (r.market || '');
         const x = g[key] || (g[key] = { key, strategy: r.strategy || 'Other', market: r.market || '', closed: 0, open: 0, wins: 0, rsum: 0, pnl: 0 });
-        if (['won', 'lost', 'scratch'].includes(r.status)) { x.closed++; if (r.status === 'won') x.wins++; x.rsum += (+r.r_multiple || 0); x.pnl += (+r.pnl_usd || 0); }
+        if (['won', 'lost', 'scratch'].includes(r.status)) { x.closed++; if (r.status === 'won') x.wins++; x.rsum += (+r.r_multiple || 0); x.pnl += (+(r.market === 'India' ? r.pnl_inr : r.pnl_usd) || 0); }
         else if (r.status === 'planned' || r.status === 'open') x.open++;
       });
       return Object.values(g).map((x) => ({ key: x.key, strategy: x.strategy, market: x.market, closed: x.closed, open: x.open,
@@ -557,7 +569,7 @@ window.dash = (() => {
     const live = rows.filter((r) => r.status === 'planned' || r.status === 'open');
     if (!live.length) { el.appendChild(TL.el('p', 'None right now. A check adds one only when it finds a real opportunity.', 'tl-empty')); return; }
     const ul = TL.el('ul');
-    live.forEach((r) => ul.appendChild(TL.el('li', `${r.market} · ${r.ticker} · ${r.strategy}: buy near ${r.entry}, stop ${r.stop}, target ${r.target} (${r.status})`)));
+    live.forEach((r) => { const s = TL.sym(r.market), v = (x) => (x === null || x === undefined ? 'set at the open' : s + x); ul.appendChild(TL.el('li', `${r.market}, ${r.ticker}, ${r.strategy}: buy near ${v(r.entry)}, stop ${v(r.stop)}, target ${v(r.target)} (${r.status})`)); });
     el.appendChild(ul);
   });
 
@@ -640,7 +652,8 @@ window.dash = (() => {
         t.forEach((r) => {
           const R = TL.num(r.r_multiple);
           const res = TL.closed(r) ? `${r.status}${R !== null ? ' ' + (R > 0 ? '+' : '') + R.toFixed(2) + 'R' : ''}` : r.status;
-          ul.appendChild(TL.el('li', `${r.market} · ${r.ticker} · ${r.strategy}: entry ${r.entry}, stop ${r.stop}, target ${r.target} → ${res}`, r.status === 'won' ? 'tl-ok' : r.status === 'lost' ? 'tl-bad' : ''));
+          const s = TL.sym(r.market), v = (x) => (x === null || x === undefined ? 'pending' : s + x);
+          ul.appendChild(TL.el('li', `${r.market}, ${r.ticker}, ${r.strategy}: entry ${v(r.entry)}, stop ${v(r.stop)}, target ${v(r.target)}. Result: ${res}`, r.status === 'won' ? 'tl-ok' : r.status === 'lost' ? 'tl-bad' : ''));
         });
         card.appendChild(ul);
       }
@@ -705,7 +718,7 @@ window.dash = (() => {
       tr.appendChild(TL.el('td', r.closed)); tr.appendChild(TL.el('td', r.open));
       tr.appendChild(TL.el('td', r.win_rate === null ? '—' : r.win_rate + '%'));
       tr.appendChild(TL.el('td', r.avg_r === null ? '—' : (r.avg_r > 0 ? '+' : '') + r.avg_r.toFixed(2) + 'R', r.avg_r > 0 ? 'tl-ok' : r.avg_r < 0 ? 'tl-bad' : ''));
-      tr.appendChild(TL.el('td', TL.signedUsd(r.pnl), r.pnl > 0 ? 'tl-ok' : r.pnl < 0 ? 'tl-bad' : ''));
+      tr.appendChild(TL.el('td', TL.money(r.pnl, r.market, true), r.pnl > 0 ? 'tl-ok' : r.pnl < 0 ? 'tl-bad' : ''));
       tbody.appendChild(tr);
     });
   });
@@ -779,27 +792,46 @@ window.dash = (() => {
   prodCol('Stocks', 'prod-Stocks'); prodCol('Commodities', 'prod-Commodities'); prodCol('Bonds', 'prod-Bonds'); prodCol('Currencies & cash', 'prod-Currencies');
 
   // PROGRESS
-  function kpi(name, field, fmt) {
+  function rowsFor() {
+    const d = dash.data('summary'); const mk = dash.params().market || '';
+    return { status: d.status, rows: d.status === 'ok' && Array.isArray(d.data) ? d.data.filter((r) => !mk || r.market === mk) : [] };
+  }
+  dash.draw('k-balance', (el) => {
+    el.replaceChildren();
+    const { status, rows } = rowsFor();
+    if (status !== 'ok') { el.appendChild(TL.el('p', '—', 'tl-big')); return; }
+    rows.forEach((r) => {
+      const big = TL.el('p', null, 'tl-big'); const b = TL.el('span', TL.money(r.balance, r.market));
+      b.dataset.source = 'summary'; b.dataset.field = 'balance'; b.dataset.where = 'market=' + r.market; big.appendChild(b);
+      big.appendChild(TL.el('span', ' ' + r.market, 'tl-small')); el.appendChild(big);
+      const s = TL.el('p', null, 'tl-small'); s.style.marginTop = '0';
+      const g = TL.el('span', r.goal_pct + '%'); g.dataset.source = 'summary'; g.dataset.field = 'goal_pct'; g.dataset.where = 'market=' + r.market;
+      s.appendChild(document.createTextNode('Started at ' + TL.money(r.start, r.market) + '; ')); s.appendChild(g); s.appendChild(document.createTextNode(' of the way to ' + TL.money(r.goal, r.market)));
+      el.appendChild(s);
+    });
+  });
+  function kpi(name, fn) {
     dash.draw(name, (el) => {
-      const d = dash.data('summary');
-      if (d.status !== 'loading') { el.classList.remove('dash-skeleton'); const p = el.closest('.dash-skeleton'); if (p) p.classList.remove('dash-skeleton'); }
-      const row = d.status === 'ok' && d.data && d.data[0]; const v = row ? row[field] : null;
-      el.textContent = v === null || v === undefined ? '—' : fmt(v);
+      const { status, rows } = rowsFor();
+      if (status !== 'loading') { el.classList.remove('dash-skeleton'); const p = el.closest('.dash-skeleton'); if (p) p.classList.remove('dash-skeleton'); }
+      const sum = (f) => rows.reduce((a, r) => a + (+r[f] || 0), 0);
+      el.textContent = status === 'ok' ? fn(sum) : '—';
     });
   }
-  kpi('k-balance', 'balance', TL.usd); kpi('k-goal', 'goal_pct', (v) => v + '%');
-  kpi('k-green', 'green_weeks', String); kpi('k-red', 'red_weeks', String);
-  kpi('k-winrate', 'win_rate', (v) => v + '%'); kpi('k-wins', 'wins', String); kpi('k-closed', 'closed', String);
-  kpi('k-checks', 'checks', String); kpi('k-yes', 'yes_days', String);
+  kpi('k-green', (s) => String(s('green_weeks'))); kpi('k-red', (s) => String(s('red_weeks')));
+  kpi('k-winrate', (s) => (s('closed') ? Math.round((s('wins') / s('closed')) * 1000) / 10 + '%' : '—'));
+  kpi('k-wins', (s) => String(s('wins'))); kpi('k-closed', (s) => String(s('closed')));
+  kpi('k-checks', (s) => String(s('checks'))); kpi('k-yes', (s) => String(s('yes_days')));
 
   dash.draw('trade-rows', (tbody) => {
     tbody.replaceChildren();
+    const mk = dash.params().market || '';
     const { rows } = TL.rows('trades');
-    rows.slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).forEach((r) => {
+    rows.filter((r) => !mk || r.market === mk).slice().sort((a, b) => String(b.date).localeCompare(String(a.date))).forEach((r) => {
       const tr = document.createElement('tr'); tr.dataset.key = r.id;
       [r.date, r.market, r.ticker, r.strategy, r.status].forEach((v) => tr.appendChild(TL.el('td', v ?? '—')));
       const R = TL.num(r.r_multiple); tr.appendChild(TL.el('td', R === null ? '—' : (R > 0 ? '+' : '') + R.toFixed(2) + 'R', R > 0 ? 'tl-ok' : R < 0 ? 'tl-bad' : ''));
-      const P = TL.num(r.pnl_usd); tr.appendChild(TL.el('td', P === null ? '—' : TL.signedUsd(P), P > 0 ? 'tl-ok' : P < 0 ? 'tl-bad' : ''));
+      const P = TL.pnl(r); tr.appendChild(TL.el('td', TL.money(P, r.market, true), P > 0 ? 'tl-ok' : P < 0 ? 'tl-bad' : ''));
       tbody.appendChild(tr);
     });
   });
@@ -810,22 +842,29 @@ window.dash = (() => {
 
   dash.draw('equity', (el) => {
     el.replaceChildren();
-    const d = dash.data('equity');
-    const data = d.status === 'ok' && Array.isArray(d.data) ? d.data : [];
+    const d = dash.data('equity'); const mk = dash.params().market || '';
     if (d.status === 'error') { el.appendChild(TL.el('p', 'The chart failed to load.', 'tl-empty tl-bad')); return; }
-    if (data.length < 2) { el.appendChild(TL.el('p', 'The line starts once the first practice trade closes.', 'tl-empty')); return; }
-    const W = Math.max(280, el.clientWidth), H = 220, m = { t: 10, r: 16, b: 20, l: 64 };
-    const x = d3.scaleLinear().domain([0, data.length - 1]).range([m.l, W - m.r]);
-    const ext = d3.extent(data, (r) => r.balance); const pad = Math.max(10, (ext[1] - ext[0]) * 0.1);
-    const y = d3.scaleLinear().domain([Math.min(ext[0], 1000) - pad, Math.max(ext[1], 1000) + pad]).nice().range([H - m.b, m.t]);
-    const svg = d3.select(el).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', 'Paper balance after each closed practice trade');
-    svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(d3.format('$,.0f')).tickSize(-(W - m.l - m.r))).call((g) => { g.select('.domain').remove(); g.selectAll('line').style('stroke', 'var(--cds-chart-grid)'); });
-    svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(1000)).attr('y2', y(1000)).style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '4 3');
-    svg.append('path').datum(data).attr('fill', 'none').style('stroke', dash.colors[0]).attr('stroke-width', 2).attr('d', d3.line().x((r) => x(r.step)).y((r) => y(r.balance)));
-    const tip = TL.el('div', null, 'tl-tip'); tip.hidden = true; el.appendChild(tip);
-    svg.selectAll('circle').data(data).join('circle').attr('cx', (r) => x(r.step)).attr('cy', (r) => y(r.balance)).attr('r', 4).style('fill', dash.colors[0])
-      .on('pointerenter', (ev, r) => { tip.hidden = false; tip.textContent = `${r.date}${r.ticker ? ' · ' + r.ticker : ''}: ${TL.usd(r.balance)}`; tip.style.left = Math.min(x(r.step), W - 170) + 'px'; tip.style.top = Math.max(0, y(r.balance) - 34) + 'px'; })
-      .on('pointerleave', () => { tip.hidden = true; });
+    const all = d.status === 'ok' && Array.isArray(d.data) ? d.data : [];
+    ['US', 'India'].filter((m) => !mk || m === mk).forEach((market, idx) => {
+      const data = all.filter((r) => r.market === market);
+      const box = TL.el('div'); box.style.position = 'relative'; box.style.marginTop = idx ? 'var(--cds-gap-md)' : '0'; el.appendChild(box);
+      box.appendChild(TL.el('p', market + (market === 'India' ? ' account (rupees)' : ' account (dollars)'), 'tl-label'));
+      if (data.length < 2) { box.appendChild(TL.el('p', 'The line starts once the first ' + market + ' practice trade closes.', 'tl-empty')); return; }
+      const start = data[0].balance, fmt = (v) => TL.money(v, market);
+      const W = Math.max(280, el.clientWidth), H = 200, m = { t: 10, r: 16, b: 20, l: 84 };
+      const x = d3.scaleLinear().domain([0, data.length - 1]).range([m.l, W - m.r]);
+      const ext = d3.extent(data, (r) => r.balance); const pad = Math.max(start * 0.01, (ext[1] - ext[0]) * 0.1);
+      const y = d3.scaleLinear().domain([Math.min(ext[0], start) - pad, Math.max(ext[1], start) + pad]).nice().range([H - m.b, m.t]);
+      const svg = d3.select(box).append('svg').attr('viewBox', `0 0 ${W} ${H}`).attr('height', H).attr('role', 'img').attr('aria-label', market + ' paper balance after each closed practice trade');
+      svg.append('g').attr('transform', `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(5).tickFormat(fmt).tickSize(-(W - m.l - m.r))).call((g) => { g.select('.domain').remove(); g.selectAll('line').style('stroke', 'var(--cds-chart-grid)'); });
+      svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(start)).attr('y2', y(start)).style('stroke', 'var(--cds-chart-reference)').style('stroke-dasharray', '4 3');
+      const col = dash.colors[idx];
+      svg.append('path').datum(data).attr('fill', 'none').style('stroke', col).attr('stroke-width', 2).attr('d', d3.line().x((r) => x(r.step)).y((r) => y(r.balance)));
+      const tip = TL.el('div', null, 'tl-tip'); tip.hidden = true; box.appendChild(tip);
+      svg.selectAll('circle').data(data).join('circle').attr('cx', (r) => x(r.step)).attr('cy', (r) => y(r.balance)).attr('r', 4).style('fill', col)
+        .on('pointerenter', (ev, r) => { tip.hidden = false; tip.textContent = `${r.date}${r.ticker ? ', ' + r.ticker : ''}: ${fmt(r.balance)}`; tip.style.left = Math.min(x(r.step), W - 170) + 'px'; tip.style.top = Math.max(0, y(r.balance) + 10) + 'px'; })
+        .on('pointerleave', () => { tip.hidden = true; });
+    });
   });
 </script>
 

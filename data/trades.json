@@ -6,9 +6,7 @@
 "exit": null,
 "exit_date": null,
 "market": "India",
-"pnl_usd": null,
 "r_multiple": null,
-"risk_usd": 10,
 "size_shares": null,
 "status": "planned",
 "stop": null,
@@ -16,6 +14,9 @@
 "target": null,
 "ticker": "NIFTYBEES",
 "why": "Daily ORB test: enter on first 5-min close above the 9:15-9:30 high; stop at range midpoint, target 2R, flat by close. Prices filled in next run.",
-"id": "2026-12-14-India-NIFTYBEES-orb"
+"id": "2026-12-14-India-NIFTYBEES-orb",
+"risk_inr": 1000,
+"pnl_inr": null,
+"currency": "INR"
 }
 ]
