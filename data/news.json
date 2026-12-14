@@ -34,5 +34,50 @@
 "ticker": "GOLDBEES",
 "url": "https://finance.yahoo.com/quote/SILVERBEES.NS/",
 "id": "2026-12-14-India-4"
+},
+{
+"date": "2026-12-14",
+"headline": "US stock futures muted as AI stocks steady after last week's selloff",
+"market": "US",
+"tag": "macro",
+"ticker": "SPY",
+"url": "https://money.usnews.com/investing/news/articles/2026-12-14/us-stock-futures-muted-as-ai-stocks-steady-after-selloff",
+"id": "2026-12-14-US-1"
+},
+{
+"date": "2026-12-14",
+"headline": "Oil rebounds about 1% from four-month low on Houthi attack claims; USO closed below its 200-day Friday",
+"market": "US",
+"tag": "commodities",
+"ticker": "USO",
+"url": "https://www.tipranks.com/news/stock-market-today-dec-14-markets-struggle-for-direction-after-last-weeks-losses",
+"id": "2026-12-14-US-2"
+},
+{
+"date": "2026-12-14",
+"headline": "Skydance director Cardinale keeps buying, largest purchase yet ~$10-11M",
+"market": "US",
+"tag": "insider",
+"ticker": "SKYD",
+"url": "https://247wallst.com/investing/2026/12/11/skydance-stock-was-the-sp-500s-best-on-a-brutal-day-and-an-insider-is-buying/",
+"id": "2026-12-14-US-3"
+},
+{
+"date": "2026-12-14",
+"headline": "Oracle reports after the close, first big AI-spending test of the week",
+"market": "US",
+"tag": "earnings",
+"ticker": "ORCL",
+"url": "https://thecompanychronicle.com/story/before-the-bell-december-14-2026",
+"id": "2026-12-14-US-4"
+},
+{
+"date": "2026-12-14",
+"headline": "Bristol-Myers down ~10% premarket after a stroke trial miss",
+"market": "US",
+"tag": "other",
+"ticker": "BMY",
+"url": "https://swingfolio.com/daily/us/2026-12-14/morning",
+"id": "2026-12-14-US-5"
 }
 ]
