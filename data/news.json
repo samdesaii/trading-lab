@@ -1,1 +1,38 @@
-[]
+[
+{
+"date": "2026-12-14",
+"headline": "GIFT Nifty ~26,077 (+0.29%) points to a higher open after Nifty gained Friday",
+"market": "India",
+"tag": "macro",
+"ticker": "NIFTY",
+"url": "https://www.kotakneo.com/news/market-news/pre-market-14-december-2026-gift-nifty-points-to-a-positive-start-as-investors-assess-crude-oil-and-global-ai-concerns/",
+"id": "2026-12-14-India-1"
+},
+{
+"date": "2026-12-14",
+"headline": "Brent fell ~6% Friday to $84.77, lowest since August, on Iran-conflict easing hopes",
+"market": "India",
+"tag": "macro",
+"ticker": "BRENT",
+"url": "https://www.kotakneo.com/news/market-news/pre-market-14-december-2026-gift-nifty-points-to-a-positive-start-as-investors-assess-crude-oil-and-global-ai-concerns/",
+"id": "2026-12-14-India-2"
+},
+{
+"date": "2026-12-14",
+"headline": "FIIs net sold ₹444 cr, DIIs net bought ₹1,272 cr on 11 Dec",
+"market": "India",
+"tag": "macro",
+"ticker": "NIFTY",
+"url": "https://www.kotakneo.com/news/market-news/pre-market-14-december-2026-gift-nifty-points-to-a-positive-start-as-investors-assess-crude-oil-and-global-ai-concerns/",
+"id": "2026-12-14-India-3"
+},
+{
+"date": "2026-12-14",
+"headline": "Gold and silver ETFs keep sliding: GOLDBEES -1.0%, SILVERBEES -2.6% Friday, both well below 200-day",
+"market": "India",
+"tag": "gold",
+"ticker": "GOLDBEES",
+"url": "https://finance.yahoo.com/quote/SILVERBEES.NS/",
+"id": "2026-12-14-India-4"
+}
+]
